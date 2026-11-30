@@ -90,7 +90,7 @@ def cite(meta: dict) -> str:
     course = meta.get("course")
     prefix = f"{course} · {meta['lecture']}" if course else meta["lecture"]
     if meta["source_type"] == "video":
-        return f"{prefix} video {fmt_ts(meta['start'])}-{fmt_ts(meta['end'])}"
+        return f"{prefix} · video {fmt_ts(meta['start'])}-{fmt_ts(meta['end'])}"
     title = meta.get("document_title", "notes")
     if meta["page_start"] == meta["page_end"]:
         pages = f"p. {meta['page_start']}"
