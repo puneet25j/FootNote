@@ -17,16 +17,41 @@ import pymupdf
 from footnote.convert import ConvertError, to_pdf
 from footnote.utils import (already_done, course_dirs, document_dir, lecture_dirs,
                             lecture_documents, sha256_file, write_json_atomic)
+from footnote.symbol_font import SYMBOL_TO_UNICODE
 
 
-PARSER_VERSION = 3
+PARSER_VERSION = 4
 
 BOILERPLATE_MARKER = "ocw.mit.edu/terms"
 HAS_WORD = re.compile(r"[A-Za-z]{3,}")
 
+def from_symbol_font(text: str) -> str:
+    """Text drawn in a Symbol font -> the characters it shows. Real Unicode is kept as is."""
+    out = []
+    for ch in text:
+        code = ord(ch)
+        private = 0xF020 <= code <= 0xF0FF     # Symbol code + 0xF000
+        if private:
+            code -= 0xF000
+            if chr(code).isascii() and chr(code).isalpha():
+                continue                       # private-use letters are bullet icons: drop
+        elif code > 0xFF:                      # already real Unicode, like Θ: keep
+            out.append(ch)
+            continue
+        out.append(SYMBOL_TO_UNICODE.get(code, ""))
+    return "".join(out)
+
+def block_text(block: dict) -> str:
+    """A text block's text, with Symbol-font spans translated."""
+    return "\n".join(
+        "".join(from_symbol_font(span["text"]) if "Symbol" in span["font"] else span["text"]
+                for span in line["spans"])
+        for line in block["lines"])
+
 def clean_block(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)  # "ﬁ" -> "fi", "…" -> "..."
     text = text.replace("\u00ad", "")           # invisible "soft hyphen"
+    text = re.sub(r"[\ue000-\uf8ff]", "", text)  # private-use codes: bullets and icons
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)  # "algo-\nrithm" -> "algorithm"
     text = text.replace("\n", " ")
     return re.sub(r"\s+", " ", text).strip()
@@ -39,10 +64,10 @@ def extract(pdf_path: Path) -> tuple[list[dict], list[dict]]:
         for page in doc:
             page_no = page.number + 1  # PyMuPDF counts from 0; people count from 1
             chars = 0
-            for *_, text, _block_no, block_type in page.get_text("blocks", sort=True):
-                if block_type != 0:  # 0 = text, 1 = image
+            for block in page.get_text("dict", sort=True)["blocks"]:
+                if block["type"] != 0:  # 0 = text, 1 = image
                     continue
-                text = clean_block(text)
+                text = clean_block(block_text(block))
                 if len(text) < 3 or text.isdigit():  # stray symbols, page numbers
                     continue
                 blocks.append({"page": page_no, "text": text})
