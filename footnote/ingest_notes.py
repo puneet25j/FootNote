@@ -20,9 +20,8 @@ from footnote.utils import (already_done, course_dirs, document_dir, lecture_dir
 from footnote.symbol_font import SYMBOL_TO_UNICODE
 
 
-PARSER_VERSION = 4
+PARSER_VERSION = 5
 
-BOILERPLATE_MARKER = "ocw.mit.edu/terms"
 HAS_WORD = re.compile(r"[A-Za-z]{3,}")
 
 def from_symbol_font(text: str) -> str:
@@ -82,14 +81,11 @@ def extract(pdf_path: Path) -> tuple[list[dict], list[dict]]:
 
 def drop_noise(blocks: list[dict]) -> list[dict]:
     """Remove text that would only add noise to search."""
-    license_pages = {b["page"] for b in blocks if BOILERPLATE_MARKER in b["text"]}
     seen, kept = set(), []
     for b in blocks:
-        if b["page"] in license_pages:      # the OCW license/citation page
-            continue
         if not HAS_WORD.search(b["text"]):  # figure labels like "14 13 12", "⎫ ⎪ ⎬"
             continue
-        if b["text"] in seen:               # slide decks repeat text on every animation step
+        if b["text"] in seen:             # slide decks repeat text on every animation step
             continue
         seen.add(b["text"])
         kept.append(b)

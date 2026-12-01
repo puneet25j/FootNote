@@ -24,7 +24,6 @@ from footnote.utils import (course_dirs, document_dir, lecture_dirs, lecture_doc
 PROMPT_VERSION = 2   
 RENDER_DPI = 150     # resolution of the page image sent to the model
 PAUSE_SECONDS = 4    # between calls, to go easy on free-tier limits
-BOILERPLATE_MARKER = "ocw.mit.edu/terms"
 SEPARATOR = re.compile(r"^\s*-{3,}\s*$", re.MULTILINE)  # a line that is only dashes
 
 
@@ -60,11 +59,9 @@ def page_plan(doc) -> dict[int, str]:
     """For every page number: "describe", or the reason it is skipped."""
     titles = [page_title(page) for page in doc]
     plan = {}
-    for i, page in enumerate(doc):
-        if BOILERPLATE_MARKER in page.get_text():
-            plan[i + 1] = "skip: license page"
-        elif i + 1 < len(titles) and titles[i] and titles[i] == titles[i + 1]:
-            plan[i + 1] = "skip: animation step (next page has the same title)"
+    for i, title in enumerate(titles):
+        if title and i + 1 < len(titles) and title == titles[i + 1]:
+            plan[i + 1] = "skip: animation step (next page has the same title)"           
         else:
             plan[i + 1] = "describe"
     return plan
