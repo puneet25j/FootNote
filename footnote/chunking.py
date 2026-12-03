@@ -5,16 +5,25 @@ from pathlib import Path
 
 from footnote.utils import course_dirs, load_course
 
-TARGET_WORDS = int(os.getenv("FOOTNOTE_CHUNK_WORDS", "150"))  # about a minute of speech  
+TARGET_WORDS = int(os.getenv("FOOTNOTE_CHUNK_WORDS", "150"))  # about a minute of speech
+MAX_PAGES = int(os.getenv("FOOTNOTE_MAX_PAGES", "5")) or None  # notes: pages one chunk may span (0 = no limit)  
 OVERLAP_SEGMENTS = 2  # repeated at the start of the next chunk
 
 def n_words(segments: list[dict]) -> int:
     return sum(len(s["text"].split()) for s in segments)
 
-def group(segments: list[dict], target_words: int = TARGET_WORDS, overlap: int = OVERLAP_SEGMENTS) -> list[list[dict]]:
-    """Group segments into chunks of about `target_words` words, with some overlap."""
+def group(segments: list[dict], target_words: int = TARGET_WORDS, overlap: int = OVERLAP_SEGMENTS, max_pages: int | None = None) -> list[list[dict]]:
+    """Group segments into chunks of about `target_words` words, with some overlap.
+
+    With max_pages (notes only), a chunk never spans more pages than that: on sparse slide
+    pages 150 words can take dozens of pages, and the citation would read "pp. 18-45".
+    """
     groups, current, fresh = [], [], 0
     for seg in segments:
+        if max_pages and current and seg["page"] - current[0]["page"] >= max_pages:
+            if fresh:                     # close the chunk before it spans too many pages
+                groups.append(current)
+            current, fresh = [], 0        # and don't carry overlap past the limit
         current.append(seg)
         fresh += 1
         if n_words(current) >= target_words:
@@ -29,8 +38,11 @@ def chunks_for_doc(doc: dict, course: str, document: str | None = None,
                    document_title: str | None = None) -> list[dict]:
 
     kind = doc.get("kind", "text")
-    # A figure description is self-contained: one page, one chunk. Everything else is grouped.
-    groups = [[s] for s in doc["segments"]] if kind == "figure" else group(doc["segments"])
+    if kind == "figure":   # a figure description is self-contained: one page, one chunk
+        groups = [[s] for s in doc["segments"]]
+    else:                  # everything else is grouped; notes chunks also stop at MAX_PAGES
+        limit = MAX_PAGES if doc["source_type"] == "notes" else None
+        groups = group(doc["segments"], max_pages=limit)
     # doc_id is a content hash, so the same file in two lectures would give the same ids:
     # put where the chunk comes from in front of it.
     prefix = "/".join(part for part in (course, doc["lecture"], document) if part)

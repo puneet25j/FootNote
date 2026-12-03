@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from footnote import llm
-from footnote.chunking import TARGET_WORDS
+from footnote.chunking import MAX_PAGES, TARGET_WORDS
 from footnote.index import EMBED_MODEL
 from footnote.qa import K_NOTES, K_VIDEO, K_FIGURES, REFUSAL, answer, retrieve
 from footnote.utils import write_json_atomic
@@ -164,8 +164,9 @@ def main() -> None:
         "mode": mode,
         "settings": {"llm_model": llm.MODEL if full else None,
                      "llm_provider": llm.PROVIDER if full else None,
-                      "embed_model": EMBED_MODEL,
-                     "target_words": TARGET_WORDS, "k_video": K_VIDEO, "k_notes": K_NOTES, "k_figures": K_FIGURES},
+                     "embed_model": EMBED_MODEL,
+                     "target_words": TARGET_WORDS, "k_video": K_VIDEO, "k_notes": K_NOTES,"max_pages": MAX_PAGES,
+                     "k_figures": K_FIGURES},
         "summary": summary,
         "rows": rows,
     })

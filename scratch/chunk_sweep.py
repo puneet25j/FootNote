@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from footnote.chunking import group
+from footnote.chunking import group, processed_files
 from footnote.utils import course_dirs  
 
 SIZES = [75, 100, 150, 250, 400]
@@ -20,7 +20,7 @@ def chunk_stats(size: int) -> tuple[int, float]:
     """Number of chunks, and the median time span of video chunks in seconds."""
     count , spans = 0, []
     for course_dir in course_dirs():
-        for path in sorted((course_dir / "processed").glob("*/*.json")):
+        for path in processed_files(course_dir):
             doc = json.loads(path.read_text())
             groups = group(doc["segments"], target_words=size)
             count += len(groups)
