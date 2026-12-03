@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pymupdf
+import numpy as np
 
 from footnote import llm
 from footnote.convert import ConvertError, to_pdf
@@ -23,6 +24,8 @@ from footnote.utils import (course_dirs, document_dir, lecture_dirs, lecture_doc
 
 PROMPT_VERSION = 2   
 RENDER_DPI = 150     # resolution of the page image sent to the model
+THUMB_DPI = 30          # tiny grayscale render, only for comparing neighbouring pages
+SAME_SLIDE_PIXELS = 0.03  # same title and under 3% of pixels change: an animation step
 PAUSE_SECONDS = 4    # between calls, to go easy on free-tier limits
 SEPARATOR = re.compile(r"^\s*-{3,}\s*$", re.MULTILINE)  # a line that is only dashes
 
@@ -54,14 +57,31 @@ def page_title(page) -> str:
     biggest = max(span["size"] for span in spans)
     return " ".join(span["text"].strip() for span in spans if span["size"] >= biggest - 0.5)
 
+def thumbnail(page) -> np.ndarray:
+    """The page as a small grayscale image."""
+    pix = page.get_pixmap(dpi=THUMB_DPI, colorspace=pymupdf.csGRAY)
+    return np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width).astype(np.int16)
+
+def share_changed(a: np.ndarray, b: np.ndarray) -> float:
+    """Share of pixels that visibly change between two thumbnails (1.0 if sizes differ)."""
+    if a.shape != b.shape:
+        return 1.0
+    return float((np.abs(a - b) > 32).mean())
 
 def page_plan(doc) -> dict[int, str]:
-    """For every page number: "describe", or the reason it is skipped."""
+    """For every page number: "describe", or the reason it is skipped.
+
+    A page whose next page has the same title and looks nearly the same is a step of an
+    animation: skip it, and describe the next page (which shows more) instead.
+    """
     titles = [page_title(page) for page in doc]
+    thumbs = [thumbnail(page) for page in doc]
     plan = {}
     for i, title in enumerate(titles):
-        if title and i + 1 < len(titles) and title == titles[i + 1]:
-            plan[i + 1] = "skip: animation step (next page has the same title)"           
+        nxt = i + 1
+        if (nxt < len(titles) and title and title == titles[nxt]
+                and share_changed(thumbs[i], thumbs[nxt]) < SAME_SLIDE_PIXELS):
+            plan[i + 1] = "skip: animation step (next page looks nearly the same)"          
         else:
             plan[i + 1] = "describe"
     return plan
@@ -82,7 +102,8 @@ def save(out_path: Path, info: dict, pages: list[dict]) -> int:
     })
     return len(segments)
 
-def process_document(course_dir: Path, lecture_id: str, doc_id: str, src: Path)-> None:
+def process_document(course_dir: Path, lecture_id: str, doc_id: str, src: Path, 
+                     plan_only: bool = False)-> None:
     label = f"{course_dir.name}/{lecture_id}/{doc_id}"
     out_dir = document_dir(course_dir, lecture_id, doc_id)
     pdf = to_pdf(src, out_dir)
@@ -110,6 +131,12 @@ def process_document(course_dir: Path, lecture_id: str, doc_id: str, src: Path)-
     with pymupdf.open(pdf) as doc:
         plan = page_plan(doc)
         todo = [num for num, status in plan.items() if status == "describe" and num not in done]
+        if plan_only:                                                          
+            skipped = sum(status != "describe" for status in plan.values())   
+            print(f"{label}: {len(plan)} pages, {len(plan) - skipped} to describe "  
+                  f"({len(todo)} not described yet), {skipped} skipped")      
+            return                                                             
+        t0, calls = time.perf_counter(), 0                                    
         print(f"{label}: {len(todo)} pages to describe" if todo else f"{label}: nothing new to describe")
 
         pages = []
@@ -127,6 +154,7 @@ def process_document(course_dir: Path, lecture_id: str, doc_id: str, src: Path)-
                     pages.append({"page": num, "status": "failed", "error": str(e)[:200]})
                     print(f"    p{num}:  FAILED, will retry on the next run ({e})")
                     continue
+                calls += 1
                 if reply.rstrip(".") == "NONE":
                     pages.append({"page": num, "status": "none", "model": llm.MODEL})
                 else:
@@ -139,10 +167,11 @@ def process_document(course_dir: Path, lecture_id: str, doc_id: str, src: Path)-
     n_segments = save(out_path, info, pages)
     described = sum(p["status"] == "described" for p in pages)
     failed = sum(p["status"] == "failed" for p in pages)
+    timing = f", {(time.perf_counter() - t0) / calls:.1f} s per call" if calls else ""
     print(f"  {described} pages -> {n_segments} figure segments -> {out_path}"
-          + (f"  ({failed} failed: run again to retry)" if failed else ""))
+          + (f"  ({failed} failed: run again to retry)" if failed else "") + timing)
 
-def process_lecture(course_dir: Path, lecture_dir: Path) -> None:
+def process_lecture(course_dir: Path, lecture_dir: Path, plan_only: bool = False) -> None:
     docs = lecture_documents(course_dir, lecture_dir.name)
     if not docs:
         print(f"skip {course_dir.name}/{lecture_dir.name}: no documents")
@@ -152,16 +181,18 @@ def process_lecture(course_dir: Path, lecture_dir: Path) -> None:
             print(f"skip {label}: {src} is missing")
             continue
         try:
-            process_document(course_dir, lecture_dir.name, doc_id, src)
+            process_document(course_dir, lecture_dir.name, doc_id, src, plan_only)
         except ConvertError as e:   # one bad document must not stop the others
             print(f"FAILED {label}: {e}")
 
 def main() -> None:
-    args = sys.argv[1:]  # [course] [lecture ...]
+    args = sys.argv[1:]  # [--plan] [course] [lecture ...]
+    plan_only = "--plan" in args
+    args = [a for a in args if a != "--plan"]
     course = args[0] if args else None
     for course_dir in course_dirs(course):
         for lecture_dir in lecture_dirs(course_dir, args[1:]):
-            process_lecture(course_dir, lecture_dir)
+            process_lecture(course_dir, lecture_dir, plan_only)
 
 
 if __name__ == "__main__":
